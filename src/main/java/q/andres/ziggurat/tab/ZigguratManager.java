@@ -13,72 +13,95 @@ import q.andres.ziggurat.tab.utils.UtilityManager;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
 
 public class ZigguratManager {
     private final JavaPlugin plugin;
     private final ZigguratAdapter adapter;
     private final boolean tabType;
-    private final int miliseconds;
-    private final Map<UUID, ZigguratModernImpl> tablists;
-    private final Map<UUID, ZigguratClassicImpl> classicTablists;
+    private final int milliseconds;
+    private final Map<UUID, ZigguratModernImpl> tablists = new ConcurrentHashMap<>();
+    private final Map<UUID, ZigguratClassicImpl> classicTablists = new ConcurrentHashMap<>();
     private ZigguratThread thread;
     private IZigguratHelper implementation;
     private ZigguratListener listeners;
 
-    public ZigguratManager(JavaPlugin plugin, ZigguratAdapter adapter, boolean tabType, int miliseconds) {
+    public ZigguratManager(JavaPlugin plugin, ZigguratAdapter adapter, boolean tabType, int milliseconds) {
         if (plugin == null) {
-            throw new RuntimeException("Ziggurat can not be instantiated without a plugin instance!");
+            throw new IllegalArgumentException("Ziggurat can not be instantiated without a plugin instance!");
+        }
+        if (adapter == null) {
+            throw new IllegalArgumentException("Ziggurat can not be instantiated without an adapter!");
         }
         this.plugin = plugin;
         this.adapter = adapter;
         this.tabType = tabType;
-        this.miliseconds = miliseconds;
-        this.tablists = new ConcurrentHashMap<>();
-        this.classicTablists = new ConcurrentHashMap<>();
+        this.milliseconds = Math.max(1, milliseconds);
         UtilityManager.init();
         this.registerImplementation();
         this.setup();
     }
 
     private void registerImplementation() {
-        if (Bukkit.getPluginManager().getPlugin("ProtocolLib") != null) {
-            this.implementation = new ProtocolLibTabImpl(this);
-            this.plugin.getLogger().info("[Z-Tab] Registered Implementation with ProtocolLib");
-            return;
+        if (Bukkit.getPluginManager().getPlugin("ProtocolLib") == null) {
+            throw new IllegalStateException("[Z-Tab] ProtocolLib is required to run Ziggurat");
         }
-        this.plugin.getLogger().info("[Z-Tab] Unable to register Ziggurat with a proper implementation");
+        this.implementation = new ProtocolLibTabImpl(this);
+        this.plugin.getLogger().info("[Z-Tab] Registered Implementation with ProtocolLib");
     }
 
-    @SuppressWarnings("deprecation")
     private void setup() {
         this.listeners = new ZigguratListener(this);
         this.plugin.getServer().getPluginManager().registerEvents(this.listeners, this.plugin);
-        if (this.thread != null) {
-            this.thread.stop();
-            this.thread = null;
-        }
         for (Player player : OthersUtility.getOnlinePlayers()) {
-            if (this.getTablists().containsKey(player.getUniqueId())) continue;
-            this.getTablists().put(player.getUniqueId(), new ZigguratModernImpl(player, this));
+            this.create(player);
         }
         this.thread = new ZigguratThread(this);
+        this.thread.start();
     }
 
-    @SuppressWarnings("deprecation")
+    void create(Player player) {
+        if (this.tabType) {
+            this.tablists.put(player.getUniqueId(), new ZigguratModernImpl(player, this));
+        } else {
+            this.classicTablists.put(player.getUniqueId(), new ZigguratClassicImpl(player, this));
+        }
+    }
+
+    void remove(Player player) {
+        this.tablists.remove(player.getUniqueId());
+        this.classicTablists.remove(player.getUniqueId());
+    }
+
     public void disable() {
         if (this.thread != null) {
-            this.thread.stop();
+            this.thread.shutdown();
             this.thread = null;
         }
         if (this.listeners != null) {
             HandlerList.unregisterAll(this.listeners);
             this.listeners = null;
         }
-        for (UUID uuid : this.getTablists().keySet()) {
-            this.getTablists().get(uuid).cleanup();
+        for (ZigguratModernImpl tab : this.tablists.values()) {
+            try {
+                tab.cleanup();
+            } catch (Exception e) {
+                this.plugin.getLogger().log(Level.WARNING, "[Z-Tab] Failed to clean tab of " + tab.getPlayer().getName(), e);
+            }
         }
-        this.getTablists().clear();
-        this.implementation = null;
+        this.tablists.clear();
+        for (ZigguratClassicImpl tab : this.classicTablists.values()) {
+            try {
+                tab.cleanup();
+            } catch (Exception e) {
+                this.plugin.getLogger().log(Level.WARNING, "[Z-Tab] Failed to clean tab of " + tab.getPlayer().getName(), e);
+            }
+        }
+        this.classicTablists.clear();
+        if (this.implementation != null) {
+            this.implementation.cleanup();
+            this.implementation = null;
+        }
     }
 
     public JavaPlugin getPlugin() {
@@ -94,7 +117,7 @@ public class ZigguratManager {
     }
 
     public int getMS() {
-        return this.miliseconds;
+        return this.milliseconds;
     }
 
     public Map<UUID, ZigguratModernImpl> getTablists() {
@@ -113,4 +136,3 @@ public class ZigguratManager {
         return false;
     }
 }
-

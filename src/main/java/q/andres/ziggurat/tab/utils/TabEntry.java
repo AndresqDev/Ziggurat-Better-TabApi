@@ -1,6 +1,5 @@
 package q.andres.ziggurat.tab.utils;
 
-import java.beans.ConstructorProperties;
 import java.util.UUID;
 
 public class TabEntry {
@@ -13,7 +12,6 @@ public class TabEntry {
     private SkinTexture texture;
     private int latency;
 
-    @ConstructorProperties(value = {"id", "uuid", "text", "tab", "texture", "column", "slot", "rawSlot", "latency"})
     public TabEntry(String id, UUID uuid, String text, SkinTexture texture, TabColumn column, int slot, int rawSlot, int latency) {
         this.id = id;
         this.uuid = uuid;

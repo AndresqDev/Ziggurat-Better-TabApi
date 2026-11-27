@@ -1,9 +1,9 @@
 package q.andres.ziggurat.tab.impl.tab;
 
-import com.comphenix.protocol.ProtocolLibrary;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 import q.andres.ziggurat.tab.IZigguratHelper;
@@ -20,19 +20,28 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ZigguratModernImpl {
+    private static final int SLOTS_PER_COLUMN = 20;
+
     private final Player player;
-    private final Scoreboard scoreboard;
     private final Set<TabEntry> currentEntries = ConcurrentHashMap.newKeySet();
+    private final TabEntry[][] entries = new TabEntry[TabColumn.values().length][SLOTS_PER_COLUMN + 1];
     private final ZigguratManager zigguratManager;
     private final ZigguratAdapter adapter;
     private final IZigguratHelper impl;
+    private final HeaderFooterCache headerFooter = new HeaderFooterCache();
+    private final boolean legacy;
+    private Scoreboard scoreboard;
+    private boolean ownsScoreboard;
 
     public ZigguratModernImpl(Player player, ZigguratManager zigguratManager) {
         this.player = player;
         this.zigguratManager = zigguratManager;
         this.adapter = this.zigguratManager.getAdapter();
         this.impl = this.zigguratManager.getImplementation();
-        this.scoreboard = zigguratManager.isHook() || player.getScoreboard() != Objects.requireNonNull(Bukkit.getScoreboardManager()).getMainScoreboard() ? player.getScoreboard() : Bukkit.getScoreboardManager().getNewScoreboard();
+        this.legacy = PlayerUtility.getPlayerVersion(player) == PlayerVersion.v1_7;
+        Scoreboard current = player.getScoreboard();
+        this.ownsScoreboard = !zigguratManager.isHook() && current == mainScoreboard();
+        this.scoreboard = this.ownsScoreboard ? Objects.requireNonNull(Bukkit.getScoreboardManager()).getNewScoreboard() : current;
         player.setScoreboard(this.scoreboard);
         this.setup();
     }
@@ -58,97 +67,130 @@ public class ZigguratModernImpl {
         return new String[]{prefix, suffix};
     }
 
+    private static Scoreboard mainScoreboard() {
+        return Objects.requireNonNull(Bukkit.getScoreboardManager()).getMainScoreboard();
+    }
+
+    private static String teamName(TabEntry tabEntry) {
+        return LegacyClientUtils.teamNames.get(tabEntry.getRawSlot() - 1);
+    }
+
     private void setup() {
-        int possibleSlots = PlayerUtility.getPlayerVersion(this.player) == PlayerVersion.v1_7 ? 60 : 80;
-        if (PlayerUtility.getPlayerVersion(this.player) != PlayerVersion.v1_7 && (this.adapter.getHeader() != null || this.adapter.getFooter() != null)) {
-            String header = this.adapter.getHeader() == null ? "" : this.adapter.getHeader();
-            String footer = this.adapter.getFooter() == null ? "" : this.adapter.getFooter();
-            this.impl.updateHeaderAndFooter(this, header, footer);
+        if (!this.legacy) {
+            this.headerFooter.update(this.impl, this.adapter, this.player);
         }
+        int possibleSlots = this.legacy ? 60 : 80;
         for (int i = 1; i <= possibleSlots; ++i) {
-            TabColumn tabColumn;
-            if (this.scoreboard == null || this.scoreboard != this.player.getScoreboard() || (tabColumn = TabColumn.getFromSlot(this.player, i)) == null)
-                continue;
+            TabColumn tabColumn = TabColumn.getFromSlot(this.player, i);
+            if (tabColumn == null) continue;
             TabEntry tabEntry = this.impl.createFakePlayer(this, LegacyClientUtils.tabEntrys.get(i - 1), tabColumn, tabColumn.getNumb(this.player, i), i);
-            Team team = this.player.getScoreboard().getTeam(LegacyClientUtils.teamNames.get(i - 1));
+            this.entries[tabColumn.ordinal()][tabEntry.getSlot()] = tabEntry;
+            this.currentEntries.add(tabEntry);
+        }
+        this.registerTeams();
+    }
+
+    private void registerTeams() {
+        for (TabEntry tabEntry : this.currentEntries) {
+            Team team = this.scoreboard.getTeam(teamName(tabEntry));
             if (team != null) {
                 team.unregister();
             }
-            team = this.player.getScoreboard().registerNewTeam(LegacyClientUtils.teamNames.get(i - 1));
-            team.setPrefix("hey");
-            team.setSuffix("there");
-            team.addEntry(LegacyClientUtils.tabEntrys.get(i - 1));
-            this.currentEntries.add(tabEntry);
+            team = this.scoreboard.registerNewTeam(teamName(tabEntry));
+            team.addEntry(tabEntry.getId());
+            if (this.legacy) {
+                String[] parts = splitStrings(tabEntry.getText());
+                team.setPrefix(parts[0]);
+                team.setSuffix(parts[1]);
+            }
+        }
+    }
+
+    private void ensureScoreboard() {
+        if (this.zigguratManager.isHook()) return;
+        Scoreboard current = this.player.getScoreboard();
+        if (current == this.scoreboard) return;
+        if (current == mainScoreboard()) {
+            this.player.setScoreboard(this.scoreboard);
+            return;
+        }
+        this.scoreboard = current;
+        this.ownsScoreboard = false;
+        this.registerTeams();
+        Team players = ZigguratCommons.getPlayersTeam(current);
+        for (Player online : OthersUtility.getOnlinePlayers()) {
+            if (current.getEntryTeam(online.getName()) == null) {
+                players.addEntry(online.getName());
+            }
         }
     }
 
     public void cleanup() {
-        for (TabEntry tabEntry : this.getCurrentEntries()) {
-            Team team = this.player.getScoreboard().getTeam(LegacyClientUtils.teamNames.get(tabEntry.getRawSlot() - 1));
+        Plugin protocolLib = Bukkit.getPluginManager().getPlugin("ProtocolLib");
+        boolean sendPackets = !(this.impl instanceof ProtocolLibTabImpl) || (protocolLib != null && protocolLib.isEnabled());
+        for (TabEntry tabEntry : this.currentEntries) {
+            Team team = this.scoreboard.getTeam(teamName(tabEntry));
             if (team != null) {
                 team.unregister();
             }
-            boolean skip = this.impl instanceof ProtocolLibTabImpl && (Bukkit.getPluginManager().getPlugin("ProtocolLib") == null || !Objects.requireNonNull(Bukkit.getPluginManager().getPlugin("ProtocolLib")).isEnabled() || ProtocolLibrary.getProtocolManager() == null);
-            if (skip) continue;
-            this.impl.destroyFakePlayer(this, tabEntry, null);
-            this.impl.cleanup();
+            if (sendPackets) {
+                this.impl.destroyFakePlayer(this, tabEntry, null);
+            }
         }
-        if (!this.getZiggurat().isHook()) {
-            this.player.setScoreboard(Objects.requireNonNull(Objects.requireNonNull(Bukkit.getScoreboardManager())).getMainScoreboard());
+        this.currentEntries.clear();
+        if (this.ownsScoreboard && this.player.getScoreboard() == this.scoreboard) {
+            this.player.setScoreboard(mainScoreboard());
         }
     }
 
     public void update() {
-        HashSet<TabEntry> previous = new HashSet<>(this.currentEntries);
-        Set<BufferedTabObject> processedObjects = OthersUtility.parseAllPlaceholders(this.adapter, this.adapter.getSlots(this.player), this.player);
-        if (this.adapter.getSlots(this.player) == null) processedObjects = new HashSet<>();
-
-        for (BufferedTabObject scoreObject : processedObjects) {
-            TabEntry tabEntry = this.getEntry(scoreObject.getColumn(), scoreObject.getSlot());
-            if (tabEntry == null) continue;
-            previous.remove(tabEntry);
-            this.updateTabEntry(tabEntry, scoreObject);
+        this.ensureScoreboard();
+        if (!this.legacy) {
+            this.headerFooter.update(this.impl, this.adapter, this.player);
         }
-
-        previous.forEach(tabEntry -> this.updateTabEntry(tabEntry, null));
-        previous.clear();
-
-        if (this.player.getScoreboard() != this.scoreboard && this.scoreboard != null && !this.getZiggurat().isHook()) this.player.setScoreboard(this.scoreboard);
-
-    }
-
-    private void updateTabEntry(TabEntry tabEntry, BufferedTabObject tabObject) {
-        if (PlayerUtility.getPlayerVersion(this.player) != PlayerVersion.v1_7) {
-            this.updateFakeSkin(tabEntry, tabObject == null ? ZigguratCommons.defaultTexture : tabObject.getSkinTexture());
+        Set<TabEntry> untouched = new HashSet<>(this.currentEntries);
+        Set<BufferedTabObject> slots = this.adapter.getSlots(this.player);
+        if (slots != null) {
+            for (BufferedTabObject tabObject : slots) {
+                if (tabObject == null) continue;
+                TabEntry tabEntry = this.getEntry(tabObject.getColumn(), tabObject.getSlot());
+                if (tabEntry == null || !untouched.remove(tabEntry)) continue;
+                this.updateTabEntry(tabEntry, this.adapter.parsePlaceholders(tabObject.getText(), this.player), tabObject.getSkinTexture(), tabObject.getPing());
+            }
         }
-        this.updateName(tabEntry, tabObject == null ? "" : tabObject.getText());
-        this.updateLatency(tabEntry, tabObject == null || tabObject.getPing() == null ? -1 : tabObject.getPing());
+        for (TabEntry tabEntry : untouched) {
+            this.updateTabEntry(tabEntry, "", ZigguratCommons.defaultTexture, null);
+        }
     }
 
-    private void updateFakeSkin(TabEntry tabEntry, SkinTexture skinTexture) {
-        if (tabEntry.getTexture().toString().equals(skinTexture.toString())) return;
-        this.impl.updateFakeSkin(this, tabEntry, skinTexture);
-    }
-
-    private void updateLatency(TabEntry tabEntry, int latency) {
-        if (tabEntry.getLatency() == latency) return;
-        this.impl.updateFakeLatency(this, tabEntry, latency);
-    }
-
-    private void updateName(TabEntry tabEntry, String string) {
-        this.impl.updateFakeName(this, tabEntry, string);
+    private void updateTabEntry(TabEntry tabEntry, String text, SkinTexture skinTexture, Integer ping) {
+        if (!this.legacy) {
+            SkinTexture texture = skinTexture == null ? ZigguratCommons.defaultTexture : skinTexture;
+            if (!texture.equals(tabEntry.getTexture())) {
+                this.impl.updateFakeSkin(this, tabEntry, texture);
+            }
+        }
+        String name = text == null ? "" : text;
+        if (!name.equals(tabEntry.getText())) {
+            this.impl.updateFakeName(this, tabEntry, name);
+        }
+        int latency = ping == null ? -1 : ping;
+        if (tabEntry.getLatency() != latency) {
+            this.impl.updateFakeLatency(this, tabEntry, latency);
+        }
     }
 
     public TabEntry getEntry(TabColumn column, Integer slot) {
-        for (TabEntry entry : this.currentEntries) {
-            if (!entry.getColumn().name().equalsIgnoreCase(column.name()) || entry.getSlot() != slot) continue;
-            return entry;
-        }
-        return null;
+        if (column == null || slot == null || slot < 1 || slot > SLOTS_PER_COLUMN) return null;
+        return this.entries[column.ordinal()][slot];
     }
 
     public Player getPlayer() {
         return this.player;
+    }
+
+    public boolean isLegacy() {
+        return this.legacy;
     }
 
     public Set<TabEntry> getCurrentEntries() {
@@ -159,4 +201,3 @@ public class ZigguratModernImpl {
         return this.zigguratManager;
     }
 }
-

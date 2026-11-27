@@ -15,5 +15,12 @@ public interface ZigguratAdapter {
     String getFooter();
 
     String getHeader();
-}
 
+    default String getHeader(Player player) {
+        return this.getHeader();
+    }
+
+    default String getFooter(Player player) {
+        return this.getFooter();
+    }
+}

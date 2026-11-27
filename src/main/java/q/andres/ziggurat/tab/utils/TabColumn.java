@@ -31,10 +31,9 @@ public enum TabColumn {
         this.generate();
     }
 
-    @SuppressWarnings("all")
     public static TabColumn getFromSlot(Player player, Integer slot) {
         if (PlayerUtility.getPlayerVersion(player) == PlayerVersion.v1_7) {
-            return Arrays.stream(cachedValues).filter(tabColumn -> tabColumn.getNumbers().contains(slot)).findFirst().get();
+            return Arrays.stream(cachedValues).filter(tabColumn -> tabColumn.getNumbers().contains(slot)).findFirst().orElse(null);
         }
         if (MathsUtility.isBetween(slot, 1, 20)) {
             return LEFT;

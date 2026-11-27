@@ -3,6 +3,7 @@ package q.andres.ziggurat.tab.utils;
 import q.andres.ziggurat.tab.ZigguratCommons;
 
 import java.util.List;
+import java.util.Objects;
 
 public class TabObject {
     private final String text;
@@ -20,11 +21,17 @@ public class TabObject {
         this.placeholder = placeholder;
         this.slot = slot;
         this.ping = ping;
-        heads.forEach(s -> {
-            this.value = s.getText().equals(this.placeholder) ? s.getValue() : ZigguratCommons.defaultTexture.SKIN_VALUE;
-            this.signature = s.getText().equals(this.placeholder) ? s.getSignature() : ZigguratCommons.defaultTexture.SKIN_SIGNATURE;
+        this.value = ZigguratCommons.defaultTexture.SKIN_VALUE;
+        this.signature = ZigguratCommons.defaultTexture.SKIN_SIGNATURE;
+        this.head = ZigguratCommons.defaultTexture;
+        if (heads == null) return;
+        for (TabObject candidate : heads) {
+            if (candidate == null || !Objects.equals(candidate.getText(), this.placeholder)) continue;
+            this.value = candidate.getValue();
+            this.signature = candidate.getSignature();
             this.head = new SkinTexture(this.value, this.signature);
-        });
+            break;
+        }
     }
 
     public TabObject(String text, String value, String signature) {
